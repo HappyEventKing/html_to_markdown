@@ -202,6 +202,22 @@ def normalize_filename(filename):
         return filename
 
 
+def get_unique_filename(directory, filename):
+    """
+    生成唯一的文件名
+    :param directory: 目录路径
+    :param filename: 原始文件名
+    :return: 唯一的文件名
+    """
+    base, ext = os.path.splitext(filename)
+    counter = 1
+    unique_filename = filename
+    while os.path.exists(os.path.join(directory, unique_filename)):
+        unique_filename = f"{base}_{counter}{ext}"
+        counter += 1
+    return unique_filename
+
+
 def process_resources(soup, files_dir, assets_dir):
     """
     处理HTML中的资源文件（图片、链接等）
@@ -211,6 +227,8 @@ def process_resources(soup, files_dir, assets_dir):
     """
     # 获取_files目录的名称
     files_dir_name = os.path.basename(files_dir)
+    # 用于跟踪已复制的文件，避免重复复制
+    copied_files = {}
     
     # 处理图片标签
     try:
@@ -221,15 +239,26 @@ def process_resources(soup, files_dir, assets_dir):
                 original_filename = os.path.basename(src)
                 # 规范化文件名
                 normalized_filename = normalize_filename(original_filename)
+                
+                # 检查是否已存在相同的文件名
+                if normalized_filename in copied_files:
+                    # 使用已存在的唯一文件名
+                    unique_filename = copied_files[normalized_filename]
+                else:
+                    # 获取唯一的文件名
+                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                    # 复制资源文件
+                    src_file = os.path.join(files_dir, original_filename)
+                    dest_file = os.path.join(assets_dir, unique_filename)
+                    if os.path.exists(src_file):
+                        shutil.copy2(src_file, dest_file)
+                    # 记录映射关系
+                    copied_files[normalized_filename] = unique_filename
+                
                 # 构建新的路径
-                new_path = f"assets/{normalized_filename}"
+                new_path = f"assets/{unique_filename}"
                 # 更新HTML中的路径
                 img_tag['src'] = new_path
-                # 复制资源文件
-                src_file = os.path.join(files_dir, original_filename)
-                dest_file = os.path.join(assets_dir, normalized_filename)
-                if os.path.exists(src_file):
-                    shutil.copy2(src_file, dest_file)
     except Exception as e:
         print(f"处理图片标签时出错: {e}")
     
@@ -242,15 +271,26 @@ def process_resources(soup, files_dir, assets_dir):
                 original_filename = os.path.basename(href)
                 # 规范化文件名
                 normalized_filename = normalize_filename(original_filename)
+                
+                # 检查是否已存在相同的文件名
+                if normalized_filename in copied_files:
+                    # 使用已存在的唯一文件名
+                    unique_filename = copied_files[normalized_filename]
+                else:
+                    # 获取唯一的文件名
+                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                    # 复制资源文件
+                    src_file = os.path.join(files_dir, original_filename)
+                    dest_file = os.path.join(assets_dir, unique_filename)
+                    if os.path.exists(src_file):
+                        shutil.copy2(src_file, dest_file)
+                    # 记录映射关系
+                    copied_files[normalized_filename] = unique_filename
+                
                 # 构建新的路径
-                new_path = f"assets/{normalized_filename}"
+                new_path = f"assets/{unique_filename}"
                 # 更新HTML中的路径
                 a_tag['href'] = new_path
-                # 复制资源文件
-                src_file = os.path.join(files_dir, original_filename)
-                dest_file = os.path.join(assets_dir, normalized_filename)
-                if os.path.exists(src_file):
-                    shutil.copy2(src_file, dest_file)
     except Exception as e:
         print(f"处理链接标签时出错: {e}")
     

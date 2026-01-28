@@ -8,6 +8,10 @@ HTML to Markdown批量转换工具
 3. 处理资源文件（图片、PDF等）
 4. 将资源文件复制到assets目录
 5. 生成转换文件对照表
+6. 修复资源文件路径转义字符问题
+7. 优化资源文件名处理，避免特殊字符
+8. 提供详细的资源文件比较和缺失检查
+9. 支持排除_index.html文件
 """
 
 import os
@@ -16,6 +20,7 @@ import re
 import hashlib
 from bs4 import BeautifulSoup
 import html2text
+import datetime
 
 
 def calculate_file_hash(file_path):
@@ -152,9 +157,10 @@ def convert_single_file(input_file, output_file, assets_dir):
                     original_resources.append(file_info)
     
     # 如果_files目录存在，处理其中的资源文件
+    processed_resources = []
     if os.path.exists(files_dir_path):
-        # 处理所有链接和图片
-        process_resources(soup, files_dir_path, assets_dir)
+        # 处理所有链接和图片，并记录处理过的资源文件
+        processed_resources = process_resources(soup, files_dir_path, assets_dir)
     
     # 处理图片和链接的组合，将它们分开
     # 查找所有包含图片的链接
@@ -215,13 +221,13 @@ def convert_single_file(input_file, output_file, assets_dir):
         clean_md_content = re.sub(r'[^\x0A\x0D\x09\x20-\x7E\u4E00-\u9FFF]', '', md_content)
         f.write(clean_md_content)
     
-    # 收集转换后资源文件信息
+    # 收集转换后资源文件信息（只统计当前HTML文件处理过的资源文件）
     converted_resources = []
-    if os.path.exists(assets_dir):
-        for root, dirs, files in os.walk(assets_dir):
-            for file in files:
-                file_path = os.path.join(root, file)
-                file_info = get_file_info(file_path)
+    if processed_resources and os.path.exists(assets_dir):
+        for resource_name in processed_resources:
+            resource_path = os.path.join(assets_dir, resource_name)
+            if os.path.exists(resource_path):
+                file_info = get_file_info(resource_path)
                 if file_info:
                     converted_resources.append(file_info)
     
@@ -322,11 +328,14 @@ def process_resources(soup, files_dir, assets_dir):
     :param soup: BeautifulSoup对象
     :param files_dir: HTML对应的_files目录
     :param assets_dir: 输出的assets目录
+    :return: 处理过的资源文件列表
     """
     # 获取_files目录的名称
     files_dir_name = os.path.basename(files_dir)
     # 用于跟踪已复制的文件，避免重复复制
     copied_files = {}
+    # 记录当前HTML文件处理过的资源文件
+    processed_resources = []
     
     # 处理图片标签
     try:
@@ -350,6 +359,8 @@ def process_resources(soup, files_dir, assets_dir):
                     dest_file = os.path.join(assets_dir, unique_filename)
                     if os.path.exists(src_file):
                         shutil.copy2(src_file, dest_file)
+                        # 记录处理过的资源文件
+                        processed_resources.append(unique_filename)
                     # 记录映射关系
                     copied_files[normalized_filename] = unique_filename
                 
@@ -382,6 +393,8 @@ def process_resources(soup, files_dir, assets_dir):
                     dest_file = os.path.join(assets_dir, unique_filename)
                     if os.path.exists(src_file):
                         shutil.copy2(src_file, dest_file)
+                        # 记录处理过的资源文件
+                        processed_resources.append(unique_filename)
                     # 记录映射关系
                     copied_files[normalized_filename] = unique_filename
                 
@@ -405,6 +418,8 @@ def process_resources(soup, files_dir, assets_dir):
                     img_tag['alt'] = normalized_alt
     except Exception as e:
         print(f"处理图片alt文本时出错: {e}")
+    
+    return processed_resources
 
 
 def generate_conversion_report(conversion_info, output_dir, excluded_files=None):
@@ -447,6 +462,38 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
     total_original_resources = 0
     total_converted_resources = 0
     
+    # 从Markdown文件中提取实际引用的资源文件
+    def extract_referenced_resources(md_file_path):
+        """
+        从Markdown文件中提取实际引用的资源文件
+        :param md_file_path: Markdown文件路径
+        :return: 引用的资源文件名列表
+        """
+        if not os.path.exists(md_file_path):
+            return []
+        
+        try:
+            with open(md_file_path, 'r', encoding='utf-8') as f:
+                md_content = f.read()
+            
+            # 匹配Markdown中的资源引用：图片 ![alt](path) 和链接 [text](path)
+            resource_pattern = r'\!\[[^\]]*\]\([^\)]*assets/([^\)]+)\)|\[[^\]]*\]\([^\)]*assets/([^\)]+)\)'
+            matches = re.findall(resource_pattern, md_content)
+            
+            # 提取资源文件名
+            resources = []
+            for match in matches:
+                # match是一个元组，包含图片引用和链接引用的资源文件名
+                for resource in match:
+                    if resource:
+                        resources.append(os.path.basename(resource))
+            
+            # 去重
+            return list(set(resources))
+        except Exception as e:
+            print(f"提取资源引用时出错: {md_file_path} - {e}")
+            return []
+    
     # 为每个HTML文件生成详细信息
     for info in conversion_info:
         if not info:
@@ -459,22 +506,27 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
         original_resource_count = len(original_resources)
         total_original_resources += original_resource_count
         
-        # 收集该HTML文件对应的转换后资源文件
-        html_basename = os.path.basename(info['input_file'])
-        html_name_without_ext = os.path.splitext(html_basename)[0]
+        # 获取该HTML文件对应的assets目录
         html_assets_dir = os.path.join(os.path.dirname(info['output_file']), 'assets')
         
+        # 从Markdown文件中提取实际引用的资源文件
+        referenced_resources = extract_referenced_resources(info['output_file'])
+        
+        # 收集实际引用的转换后资源文件信息
         converted_resources = []
-        if os.path.exists(html_assets_dir):
-            for a_root, a_dirs, a_files in os.walk(html_assets_dir):
-                for file in a_files:
-                    file_path = os.path.join(a_root, file)
-                    file_info = get_file_info(file_path)
+        if referenced_resources and os.path.exists(html_assets_dir):
+            for resource_name in referenced_resources:
+                resource_path = os.path.join(html_assets_dir, resource_name)
+                if os.path.exists(resource_path):
+                    file_info = get_file_info(resource_path)
                     if file_info:
                         converted_resources.append(file_info)
         
         converted_resource_count = len(converted_resources)
         total_converted_resources += converted_resource_count
+        
+        # 输出处理进度信息
+        print(f"正在生成报告: 处理 {total_original_files}/{len(conversion_info)} 个文件")
         
         # 构建原始资源信息字符串
         original_resources_info = ''
@@ -504,7 +556,7 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
                 for res in original_resources:
                     if res['hash'] == h:
                         missing_resources_by_html.append({
-                            'html_file': html_basename,
+                            'html_file': os.path.basename(info['input_file']),
                             'html_path': info['input_file'],
                             'resource_name': res['filename'],
                             'resource_size': res['size'],
@@ -605,12 +657,43 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
     if not missing_hashes and not extra_hashes:
         report_content.append(f'✅ 所有资源文件的哈希值匹配，文件内容完整。\n')
     
+    # 添加Markdown中引用但实际文件不存在的资源检查
+    report_content.append('\n## Markdown资源引用检查\n\n')
+    
+    md_missing_resources = []
+    
+    for info in conversion_info:
+        if not info:
+            continue
+        
+        # 提取Markdown中引用的资源文件
+        referenced_resources = extract_referenced_resources(info['output_file'])
+        
+        if referenced_resources:
+            # 获取对应的assets目录
+            html_assets_dir = os.path.join(os.path.dirname(info['output_file']), 'assets')
+            
+            for resource_name in referenced_resources:
+                resource_path = os.path.join(html_assets_dir, resource_name)
+                if not os.path.exists(resource_path):
+                    md_missing_resources.append({
+                        'html_file': os.path.basename(info['input_file']),
+                        'md_file': info['output_file'],
+                        'resource_name': resource_name
+                    })
+    
+    if md_missing_resources:
+        report_content.append(f'⚠️ 警告: 以下资源文件在Markdown中被引用但实际文件不存在:\n')
+        for missing in md_missing_resources:
+            report_content.append(f'   - HTML文件: {missing["html_file"]}, MD文件: {missing["md_file"]}, 资源文件: {missing["resource_name"]}\n')
+    else:
+        report_content.append(f'✅ 所有Markdown文件中引用的资源文件都存在。\n')
+    
     # 合并报告内容并清理
     full_report = ''.join(report_content)
     
     # 去除所有可能的0字符和其他二进制字符
     # 保留可打印的ASCII字符和Unicode字符
-    import re
     # 保留可打印字符（ASCII 32-126）和换行符、制表符等控制字符
     # 去除所有ASCII码小于32的字符（除了换行符\n、回车符\r、制表符\t）
     clean_report = re.sub(r'[^\x0A\x0D\x09\x20-\x7E\u4E00-\u9FFF]', '', full_report)
@@ -624,7 +707,6 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
 
 if __name__ == "__main__":
     import argparse
-    import datetime
     
     parser = argparse.ArgumentParser(description='批量将HTML文件转换为Markdown文件')
     parser.add_argument('input_dir', help='输入目录路径')

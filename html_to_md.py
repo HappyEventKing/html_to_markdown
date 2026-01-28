@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+HTML to Markdown批量转换工具
+功能：
+1. 批量转换目录下所有HTML文件（包括子目录）
+2. 保持原有的目录结构
+3. 处理资源文件（图片、PDF等）
+4. 将资源文件复制到assets目录
+"""
+
+import os
+import shutil
+import re
+from bs4 import BeautifulSoup
+import html2text
+
+
+def convert_html_to_md(input_dir, output_dir):
+    """
+    批量转换HTML文件到Markdown
+    :param input_dir: 输入目录
+    :param output_dir: 输出目录
+    """
+    # 确保输出目录存在
+    os.makedirs(output_dir, exist_ok=True)
+    
+    # 遍历输入目录中的所有文件和子目录
+    for root, dirs, files in os.walk(input_dir):
+        # 处理当前目录下的文件
+        for file in files:
+            if file.endswith('.html') or file.endswith('.htm'):
+                # 构建输入文件路径
+                input_file_path = os.path.join(root, file)
+                
+                # 构建相对于输入目录的路径
+                relative_path = os.path.relpath(root, input_dir)
+                
+                # 构建输出目录路径
+                output_subdir = os.path.join(output_dir, relative_path)
+                os.makedirs(output_subdir, exist_ok=True)
+                
+                # 构建输出文件路径
+                md_filename = os.path.splitext(file)[0] + '.md'
+                output_file_path = os.path.join(output_subdir, md_filename)
+                
+                # 构建assets目录路径
+                assets_dir = os.path.join(output_subdir, 'assets')
+                os.makedirs(assets_dir, exist_ok=True)
+                
+                # 转换HTML到Markdown并处理资源文件
+                convert_single_file(input_file_path, output_file_path, assets_dir)
+                
+                print(f"已转换: {input_file_path} -> {output_file_path}")
+
+
+def convert_single_file(input_file, output_file, assets_dir):
+    """
+    转换单个HTML文件到Markdown并处理资源文件
+    :param input_file: 输入HTML文件路径
+    :param output_file: 输出Markdown文件路径
+    :param assets_dir: 资源文件保存目录
+    """
+    # 读取HTML文件
+    with open(input_file, 'r', encoding='utf-8') as f:
+        html_content = f.read()
+    
+    # 解析HTML内容
+    soup = BeautifulSoup(html_content, 'html.parser')
+    
+    # 找到对应的_files目录
+    html_filename = os.path.basename(input_file)
+    html_name_without_ext = os.path.splitext(html_filename)[0]
+    files_dir_name = f"{html_name_without_ext}_files"
+    files_dir_path = os.path.join(os.path.dirname(input_file), files_dir_name)
+    
+    # 如果_files目录存在，处理其中的资源文件
+    if os.path.exists(files_dir_path):
+        # 处理所有链接和图片
+        process_resources(soup, files_dir_path, assets_dir)
+    
+    # 将处理后的HTML转换为Markdown
+    html_content_processed = str(soup)
+    h = html2text.HTML2Text()
+    h.ignore_links = False
+    h.ignore_images = False
+    h.images_to_alt = False
+    h.body_width = 0  # 不自动换行
+    
+    md_content = h.handle(html_content_processed)
+    
+    # 保存Markdown文件
+    with open(output_file, 'w', encoding='utf-8') as f:
+        f.write(md_content)
+
+
+def process_resources(soup, files_dir, assets_dir):
+    """
+    处理HTML中的资源文件（图片、链接等）
+    :param soup: BeautifulSoup对象
+    :param files_dir: HTML对应的_files目录
+    :param assets_dir: 输出的assets目录
+    """
+    # 获取_files目录的名称
+    files_dir_name = os.path.basename(files_dir)
+    
+    # 处理图片标签
+    for img_tag in soup.find_all('img'):
+        src = img_tag.get('src', '')
+        if files_dir_name in src:
+            # 提取文件名
+            filename = os.path.basename(src)
+            # 构建新的路径
+            new_path = f"assets/{filename}"
+            # 更新HTML中的路径
+            img_tag['src'] = new_path
+            # 复制资源文件
+            src_file = os.path.join(files_dir, filename)
+            dest_file = os.path.join(assets_dir, filename)
+            if os.path.exists(src_file):
+                shutil.copy2(src_file, dest_file)
+    
+    # 处理链接标签
+    for a_tag in soup.find_all('a'):
+        href = a_tag.get('href', '')
+        if files_dir_name in href:
+            # 提取文件名
+            filename = os.path.basename(href)
+            # 构建新的路径
+            new_path = f"assets/{filename}"
+            # 更新HTML中的路径
+            a_tag['href'] = new_path
+            # 复制资源文件
+            src_file = os.path.join(files_dir, filename)
+            dest_file = os.path.join(assets_dir, filename)
+            if os.path.exists(src_file):
+                shutil.copy2(src_file, dest_file)
+
+
+if __name__ == "__main__":
+    import argparse
+    
+    parser = argparse.ArgumentParser(description='批量将HTML文件转换为Markdown文件')
+    parser.add_argument('input_dir', help='输入目录路径')
+    parser.add_argument('--output', '-o', default='out', help='输出目录路径，默认是out')
+    
+    args = parser.parse_args()
+    
+    input_dir = os.path.abspath(args.input_dir)
+    output_dir = os.path.abspath(args.output)
+    
+    print(f"输入目录: {input_dir}")
+    print(f"输出目录: {output_dir}")
+    print("开始转换...")
+    
+    convert_html_to_md(input_dir, output_dir)
+    
+    print("转换完成！")

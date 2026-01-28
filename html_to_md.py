@@ -138,26 +138,64 @@ def convert_single_file(input_file, output_file, assets_dir):
 
 def normalize_filename(filename):
     """
-    规范化文件名，去除或替换特殊字符
+    规范化文件名，使用固定字符映射表替换特殊字符
     :param filename: 原始文件名
     :return: 规范化后的文件名
     """
-    import re
-    
+
     try:
         # 获取文件名和扩展名
         name, ext = os.path.splitext(filename)
         
-        # 替换特殊字符
         # 将空格替换为下划线
         name = name.replace(' ', '_')
-        # 将方括号替换为下划线
-        name = name.replace('[', '_').replace(']', '_')
-        # 将其他特殊字符替换为下划线
-        name = re.sub(r'[^a-zA-Z0-9_.-]', '_', name)
+        # 定义固定的特殊字符映射表
+        char_map = {
+            '[': 'a',  # 左方括号
+            ']': 'b',  # 右方括号
+            '{': 'c',  # 左花括号
+            '}': 'd',  # 右花括号
+            ':': 'e',  # 冒号
+            ';': 'f',  # 分号
+            '!': 'g',  # 感叹号
+            '"': 'h',  # 双引号
+            '#': 'i',  # 井号
+            '$': 'j',  # 美元符号
+            '%': 'k',  # 百分号
+            '^': 'l',  # 插入符号
+            '&': 'm',  # 和号
+            '*': 'n',  # 星号
+            '(': 'o',  # 左圆括号
+            ')': 'p',  # 右圆括号
+            '+': 'q',  # 加号
+            '=': 'r',  # 等号
+            '|': 's',  # 竖线
+            '<': 't',  # 小于号
+            '>': 'u',  # 大于号
+            '?': 'v',  # 问号
+            '/': 'w',  # 正斜杠
+            '\\': 'x',  # 反斜杠
+            '`': 'y',  # 反引号
+            '~': 'z',  # 波浪号
+            '@': 'A',  # 符号@
+            "'": 'B',  # 单引号
+            ',': 'C',  # 逗号
+            '.': 'D'   # 点号（可选，仅当需要时启用）
+        }
+        
+        # 使用映射表替换特殊字符
+        result = []
+        for char in name:
+            if char in char_map:
+                result.append(char_map[char])
+            else:
+                result.append(char)
+        
+        # 合并结果
+        normalized_name = ''.join(result)
         
         # 合并文件名和扩展名
-        return f"{name}{ext}"
+        return f"{normalized_name}{ext}"
     except Exception as e:
         print(f"文件名规范化错误: {filename} - {e}")
         # 发生错误时返回原始文件名

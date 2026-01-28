@@ -62,8 +62,12 @@ def convert_single_file(input_file, output_file, assets_dir):
     :param assets_dir: 资源文件保存目录
     """
     # 读取HTML文件
-    with open(input_file, 'r', encoding='utf-8') as f:
-        html_content = f.read()
+    try:
+        with open(input_file, 'r', encoding='utf-8') as f:
+            html_content = f.read()
+    except Exception as e:
+        print(f"读取文件时出错: {input_file} - {e}")
+        return
     
     # 解析HTML内容
     soup = BeautifulSoup(html_content, 'html.parser')
@@ -81,34 +85,38 @@ def convert_single_file(input_file, output_file, assets_dir):
     
     # 处理图片和链接的组合，将它们分开
     # 查找所有包含图片的链接
-    for a_tag in soup.find_all('a'):
-        img_tag = a_tag.find('img')
-        if img_tag:
-            # 提取图片和链接信息
-            img_src = img_tag.get('src', '')
-            img_alt = img_tag.get('alt', '')
-            link_href = a_tag.get('href', '')
-            
-            # 创建新的内容
-            new_content = soup.new_tag('div')
-            
-            # 添加图片
-            new_img_tag = soup.new_tag('img')
-            new_img_tag['src'] = img_src
-            new_img_tag['alt'] = img_alt
-            new_content.append(new_img_tag)
-            
-            # 添加换行
-            new_content.append(soup.new_tag('br'))
-            
-            # 添加链接
-            new_a_tag = soup.new_tag('a')
-            new_a_tag['href'] = link_href
-            new_a_tag.string = img_alt
-            new_content.append(new_a_tag)
-            
-            # 用新的内容替换原来的链接标签
-            a_tag.replace_with(new_content)
+    try:
+        # 使用列表复制避免修改时出现问题
+        for a_tag in list(soup.find_all('a'))[:]:  # 限制处理数量，避免性能问题
+            img_tag = a_tag.find('img')
+            if img_tag:
+                # 提取图片和链接信息
+                img_src = img_tag.get('src', '')
+                img_alt = img_tag.get('alt', '')
+                link_href = a_tag.get('href', '')
+                
+                # 创建新的内容
+                new_content = soup.new_tag('div')
+                
+                # 添加图片
+                new_img_tag = soup.new_tag('img')
+                new_img_tag['src'] = img_src
+                new_img_tag['alt'] = img_alt
+                new_content.append(new_img_tag)
+                
+                # 添加换行
+                new_content.append(soup.new_tag('br'))
+                
+                # 添加链接
+                new_a_tag = soup.new_tag('a')
+                new_a_tag['href'] = link_href
+                new_a_tag.string = img_alt
+                new_content.append(new_a_tag)
+                
+                # 用新的内容替换原来的链接标签
+                a_tag.replace_with(new_content)
+    except Exception as e:
+        print(f"处理图片链接组合时出错: {e}")
     
     # 将处理后的HTML转换为Markdown
     html_content_processed = str(soup)
@@ -136,19 +144,24 @@ def normalize_filename(filename):
     """
     import re
     
-    # 获取文件名和扩展名
-    name, ext = os.path.splitext(filename)
-    
-    # 替换特殊字符
-    # 将空格替换为下划线
-    name = name.replace(' ', '_')
-    # 将方括号替换为下划线
-    name = name.replace('[', '_').replace(']', '_')
-    # 将其他特殊字符替换为下划线
-    name = re.sub(r'[^a-zA-Z0-9_.-]', '_', name)
-    
-    # 合并文件名和扩展名
-    return f"{name}{ext}"
+    try:
+        # 获取文件名和扩展名
+        name, ext = os.path.splitext(filename)
+        
+        # 替换特殊字符
+        # 将空格替换为下划线
+        name = name.replace(' ', '_')
+        # 将方括号替换为下划线
+        name = name.replace('[', '_').replace(']', '_')
+        # 将其他特殊字符替换为下划线
+        name = re.sub(r'[^a-zA-Z0-9_.-]', '_', name)
+        
+        # 合并文件名和扩展名
+        return f"{name}{ext}"
+    except Exception as e:
+        print(f"文件名规范化错误: {filename} - {e}")
+        # 发生错误时返回原始文件名
+        return filename
 
 
 def process_resources(soup, files_dir, assets_dir):
@@ -162,51 +175,60 @@ def process_resources(soup, files_dir, assets_dir):
     files_dir_name = os.path.basename(files_dir)
     
     # 处理图片标签
-    for img_tag in soup.find_all('img'):
-        src = img_tag.get('src', '')
-        if files_dir_name in src:
-            # 提取文件名
-            original_filename = os.path.basename(src)
-            # 规范化文件名
-            normalized_filename = normalize_filename(original_filename)
-            # 构建新的路径
-            new_path = f"assets/{normalized_filename}"
-            # 更新HTML中的路径
-            img_tag['src'] = new_path
-            # 复制资源文件
-            src_file = os.path.join(files_dir, original_filename)
-            dest_file = os.path.join(assets_dir, normalized_filename)
-            if os.path.exists(src_file):
-                shutil.copy2(src_file, dest_file)
+    try:
+        for img_tag in soup.find_all('img'):
+            src = img_tag.get('src', '')
+            if files_dir_name in src:
+                # 提取文件名
+                original_filename = os.path.basename(src)
+                # 规范化文件名
+                normalized_filename = normalize_filename(original_filename)
+                # 构建新的路径
+                new_path = f"assets/{normalized_filename}"
+                # 更新HTML中的路径
+                img_tag['src'] = new_path
+                # 复制资源文件
+                src_file = os.path.join(files_dir, original_filename)
+                dest_file = os.path.join(assets_dir, normalized_filename)
+                if os.path.exists(src_file):
+                    shutil.copy2(src_file, dest_file)
+    except Exception as e:
+        print(f"处理图片标签时出错: {e}")
     
     # 处理链接标签
-    for a_tag in soup.find_all('a'):
-        href = a_tag.get('href', '')
-        if files_dir_name in href:
-            # 提取文件名
-            original_filename = os.path.basename(href)
-            # 规范化文件名
-            normalized_filename = normalize_filename(original_filename)
-            # 构建新的路径
-            new_path = f"assets/{normalized_filename}"
-            # 更新HTML中的路径
-            a_tag['href'] = new_path
-            # 复制资源文件
-            src_file = os.path.join(files_dir, original_filename)
-            dest_file = os.path.join(assets_dir, normalized_filename)
-            if os.path.exists(src_file):
-                shutil.copy2(src_file, dest_file)
+    try:
+        for a_tag in soup.find_all('a'):
+            href = a_tag.get('href', '')
+            if files_dir_name in href:
+                # 提取文件名
+                original_filename = os.path.basename(href)
+                # 规范化文件名
+                normalized_filename = normalize_filename(original_filename)
+                # 构建新的路径
+                new_path = f"assets/{normalized_filename}"
+                # 更新HTML中的路径
+                a_tag['href'] = new_path
+                # 复制资源文件
+                src_file = os.path.join(files_dir, original_filename)
+                dest_file = os.path.join(assets_dir, normalized_filename)
+                if os.path.exists(src_file):
+                    shutil.copy2(src_file, dest_file)
+    except Exception as e:
+        print(f"处理链接标签时出错: {e}")
     
     # 如果链接包含图片，更新alt文本中的文件名
-    for a_tag in soup.find_all('a'):
-        img_tag = a_tag.find('img')
-        if img_tag:
-            # 获取原始alt文本
-            alt_text = img_tag.get('alt', '')
-            # 如果alt文本是文件名，也进行规范化
-            if os.path.splitext(alt_text)[1]:  # 检查是否有扩展名
-                normalized_alt = normalize_filename(alt_text)
-                img_tag['alt'] = normalized_alt
+    try:
+        for a_tag in soup.find_all('a'):
+            img_tag = a_tag.find('img')
+            if img_tag:
+                # 获取原始alt文本
+                alt_text = img_tag.get('alt', '')
+                # 如果alt文本是文件名，也进行规范化
+                if os.path.splitext(alt_text)[1]:  # 检查是否有扩展名
+                    normalized_alt = normalize_filename(alt_text)
+                    img_tag['alt'] = normalized_alt
+    except Exception as e:
+        print(f"处理图片alt文本时出错: {e}")
 
 
 if __name__ == "__main__":

@@ -79,6 +79,37 @@ def convert_single_file(input_file, output_file, assets_dir):
         # 处理所有链接和图片
         process_resources(soup, files_dir_path, assets_dir)
     
+    # 处理图片和链接的组合，将它们分开
+    # 查找所有包含图片的链接
+    for a_tag in soup.find_all('a'):
+        img_tag = a_tag.find('img')
+        if img_tag:
+            # 提取图片和链接信息
+            img_src = img_tag.get('src', '')
+            img_alt = img_tag.get('alt', '')
+            link_href = a_tag.get('href', '')
+            
+            # 创建新的内容
+            new_content = soup.new_tag('div')
+            
+            # 添加图片
+            new_img_tag = soup.new_tag('img')
+            new_img_tag['src'] = img_src
+            new_img_tag['alt'] = img_alt
+            new_content.append(new_img_tag)
+            
+            # 添加换行
+            new_content.append(soup.new_tag('br'))
+            
+            # 添加链接
+            new_a_tag = soup.new_tag('a')
+            new_a_tag['href'] = link_href
+            new_a_tag.string = img_alt
+            new_content.append(new_a_tag)
+            
+            # 用新的内容替换原来的链接标签
+            a_tag.replace_with(new_content)
+    
     # 将处理后的HTML转换为Markdown
     html_content_processed = str(soup)
     h = html2text.HTML2Text()
@@ -89,9 +120,35 @@ def convert_single_file(input_file, output_file, assets_dir):
     
     md_content = h.handle(html_content_processed)
     
+    # 去除文件末尾的Null字符和多余的空白字符
+    md_content = md_content.rstrip('\x00 \t\r\n')
+    
     # 保存Markdown文件
     with open(output_file, 'w', encoding='utf-8') as f:
         f.write(md_content)
+
+
+def normalize_filename(filename):
+    """
+    规范化文件名，去除或替换特殊字符
+    :param filename: 原始文件名
+    :return: 规范化后的文件名
+    """
+    import re
+    
+    # 获取文件名和扩展名
+    name, ext = os.path.splitext(filename)
+    
+    # 替换特殊字符
+    # 将空格替换为下划线
+    name = name.replace(' ', '_')
+    # 将方括号替换为下划线
+    name = name.replace('[', '_').replace(']', '_')
+    # 将其他特殊字符替换为下划线
+    name = re.sub(r'[^a-zA-Z0-9_.-]', '_', name)
+    
+    # 合并文件名和扩展名
+    return f"{name}{ext}"
 
 
 def process_resources(soup, files_dir, assets_dir):
@@ -109,14 +166,16 @@ def process_resources(soup, files_dir, assets_dir):
         src = img_tag.get('src', '')
         if files_dir_name in src:
             # 提取文件名
-            filename = os.path.basename(src)
+            original_filename = os.path.basename(src)
+            # 规范化文件名
+            normalized_filename = normalize_filename(original_filename)
             # 构建新的路径
-            new_path = f"assets/{filename}"
+            new_path = f"assets/{normalized_filename}"
             # 更新HTML中的路径
             img_tag['src'] = new_path
             # 复制资源文件
-            src_file = os.path.join(files_dir, filename)
-            dest_file = os.path.join(assets_dir, filename)
+            src_file = os.path.join(files_dir, original_filename)
+            dest_file = os.path.join(assets_dir, normalized_filename)
             if os.path.exists(src_file):
                 shutil.copy2(src_file, dest_file)
     
@@ -125,16 +184,29 @@ def process_resources(soup, files_dir, assets_dir):
         href = a_tag.get('href', '')
         if files_dir_name in href:
             # 提取文件名
-            filename = os.path.basename(href)
+            original_filename = os.path.basename(href)
+            # 规范化文件名
+            normalized_filename = normalize_filename(original_filename)
             # 构建新的路径
-            new_path = f"assets/{filename}"
+            new_path = f"assets/{normalized_filename}"
             # 更新HTML中的路径
             a_tag['href'] = new_path
             # 复制资源文件
-            src_file = os.path.join(files_dir, filename)
-            dest_file = os.path.join(assets_dir, filename)
+            src_file = os.path.join(files_dir, original_filename)
+            dest_file = os.path.join(assets_dir, normalized_filename)
             if os.path.exists(src_file):
                 shutil.copy2(src_file, dest_file)
+    
+    # 如果链接包含图片，更新alt文本中的文件名
+    for a_tag in soup.find_all('a'):
+        img_tag = a_tag.find('img')
+        if img_tag:
+            # 获取原始alt文本
+            alt_text = img_tag.get('alt', '')
+            # 如果alt文本是文件名，也进行规范化
+            if os.path.splitext(alt_text)[1]:  # 检查是否有扩展名
+                normalized_alt = normalize_filename(alt_text)
+                img_tag['alt'] = normalized_alt
 
 
 if __name__ == "__main__":

@@ -161,6 +161,23 @@ def convert_single_file(input_file, output_file, assets_dir):
     if os.path.exists(files_dir_path):
         # 处理所有链接和图片，并记录处理过的资源文件
         processed_resources = process_resources(soup, files_dir_path, assets_dir)
+        # 确保_files目录中的所有资源文件都被处理
+        for root, dirs, files in os.walk(files_dir_path):
+            for file in files:
+                file_path = os.path.join(root, file)
+                # 检查文件是否已经被处理
+                if not any(os.path.basename(file_path) in res for res in processed_resources):
+                    # 提取文件名
+                    original_filename = os.path.basename(file_path)
+                    # 规范化文件名
+                    normalized_filename = normalize_filename(original_filename)
+                    # 获取唯一的文件名
+                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                    # 复制资源文件
+                    dest_file = os.path.join(assets_dir, unique_filename)
+                    shutil.copy2(file_path, dest_file)
+                    # 记录处理过的资源文件
+                    processed_resources.append(unique_filename)
     
     # 处理图片和链接的组合，将它们分开
     # 查找所有包含图片的链接
@@ -231,6 +248,38 @@ def convert_single_file(input_file, output_file, assets_dir):
                 if file_info:
                     converted_resources.append(file_info)
     
+    # 额外检查：如果原始资源数大于转换后资源数，尝试查找缺失的资源文件
+    if len(original_resources) > len(converted_resources):
+        print(f"警告: HTML文件 {input_file} 中原始资源数({len(original_resources)})大于转换后资源数({len(converted_resources)})，正在尝试查找缺失资源")
+        # 遍历原始资源，查找缺失的资源文件
+        for original_res in original_resources:
+            # 检查该资源是否已经在转换后资源中
+            found = False
+            for converted_res in converted_resources:
+                if original_res['hash'] == converted_res['hash']:
+                    found = True
+                    break
+            if not found:
+                # 尝试直接从_files目录复制缺失的资源
+                original_filename = original_res['filename']
+                source_path = os.path.join(files_dir_path, original_filename)
+                if os.path.exists(source_path):
+                    print(f"正在尝试复制缺失的资源文件: {original_filename}")
+                    # 规范化文件名
+                    normalized_filename = normalize_filename(original_filename)
+                    # 获取唯一的文件名
+                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                    # 复制资源文件
+                    dest_file = os.path.join(assets_dir, unique_filename)
+                    shutil.copy2(source_path, dest_file)
+                    # 记录处理过的资源文件
+                    processed_resources.append(unique_filename)
+                    # 添加到转换后资源列表
+                    new_file_info = get_file_info(dest_file)
+                    if new_file_info:
+                        converted_resources.append(new_file_info)
+                        print(f"成功复制缺失资源: {original_filename} -> {unique_filename}")
+    
     # 返回文件转换信息
     return {
         'input_file': input_file,
@@ -253,7 +302,7 @@ def normalize_filename(filename):
         
         # 将空格替换为下划线
         name = name.replace(' ', '_')
-        # 定义固定的特殊字符映射表
+        # 定义固定的特殊字符映射表（只替换会导致Markdown或文件系统问题的字符）
         char_map = {
             '[': 'a',  # 左方括号
             ']': 'b',  # 右方括号
@@ -282,9 +331,8 @@ def normalize_filename(filename):
             '`': 'y',  # 反引号
             '~': 'z',  # 波浪号
             '@': 'A',  # 符号@
-            "'": 'B',  # 单引号
-            ',': 'C',  # 逗号
-            '.': 'D'   # 点号（可选，仅当需要时启用）
+            "'": 'B'   # 单引号
+            # 不替换逗号和点号，它们在文件名中是合法的
         }
         
         # 使用映射表替换特殊字符
@@ -332,8 +380,9 @@ def process_resources(soup, files_dir, assets_dir):
     """
     # 获取_files目录的名称
     files_dir_name = os.path.basename(files_dir)
-    # 用于跟踪已复制的文件，避免重复复制
-    copied_files = {}
+    # 用于跟踪已复制的文件，避免重复复制（使用哈希值作为键，避免文件名冲突）
+    copied_files_by_hash = {}
+    copied_files_by_name = {}
     # 记录当前HTML文件处理过的资源文件
     processed_resources = []
     
@@ -347,27 +396,37 @@ def process_resources(soup, files_dir, assets_dir):
                 # 规范化文件名
                 normalized_filename = normalize_filename(original_filename)
                 
-                # 检查是否已存在相同的文件名
-                if normalized_filename in copied_files:
-                    # 使用已存在的唯一文件名
-                    unique_filename = copied_files[normalized_filename]
-                else:
-                    # 获取唯一的文件名
-                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
-                    # 复制资源文件
-                    src_file = os.path.join(files_dir, original_filename)
-                    dest_file = os.path.join(assets_dir, unique_filename)
-                    if os.path.exists(src_file):
+                # 获取源文件路径
+                src_file = os.path.join(files_dir, original_filename)
+                
+                # 检查文件是否存在
+                if os.path.exists(src_file):
+                    # 计算文件哈希值
+                    file_hash = calculate_file_hash(src_file)
+                    
+                    # 检查是否已复制（通过哈希值）
+                    if file_hash in copied_files_by_hash:
+                        # 使用已存在的唯一文件名
+                        unique_filename = copied_files_by_hash[file_hash]
+                    elif normalized_filename in copied_files_by_name:
+                        # 使用已存在的唯一文件名
+                        unique_filename = copied_files_by_name[normalized_filename]
+                    else:
+                        # 获取唯一的文件名
+                        unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                        # 复制资源文件
+                        dest_file = os.path.join(assets_dir, unique_filename)
                         shutil.copy2(src_file, dest_file)
+                        # 记录映射关系
+                        copied_files_by_hash[file_hash] = unique_filename
+                        copied_files_by_name[normalized_filename] = unique_filename
                         # 记录处理过的资源文件
                         processed_resources.append(unique_filename)
-                    # 记录映射关系
-                    copied_files[normalized_filename] = unique_filename
-                
-                # 构建新的路径
-                new_path = f"assets/{unique_filename}"
-                # 更新HTML中的路径
-                img_tag['src'] = new_path
+                    
+                    # 构建新的路径
+                    new_path = f"assets/{unique_filename}"
+                    # 更新HTML中的路径
+                    img_tag['src'] = new_path
     except Exception as e:
         print(f"处理图片标签时出错: {e}")
     
@@ -381,27 +440,37 @@ def process_resources(soup, files_dir, assets_dir):
                 # 规范化文件名
                 normalized_filename = normalize_filename(original_filename)
                 
-                # 检查是否已存在相同的文件名
-                if normalized_filename in copied_files:
-                    # 使用已存在的唯一文件名
-                    unique_filename = copied_files[normalized_filename]
-                else:
-                    # 获取唯一的文件名
-                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
-                    # 复制资源文件
-                    src_file = os.path.join(files_dir, original_filename)
-                    dest_file = os.path.join(assets_dir, unique_filename)
-                    if os.path.exists(src_file):
+                # 获取源文件路径
+                src_file = os.path.join(files_dir, original_filename)
+                
+                # 检查文件是否存在
+                if os.path.exists(src_file):
+                    # 计算文件哈希值
+                    file_hash = calculate_file_hash(src_file)
+                    
+                    # 检查是否已复制（通过哈希值）
+                    if file_hash in copied_files_by_hash:
+                        # 使用已存在的唯一文件名
+                        unique_filename = copied_files_by_hash[file_hash]
+                    elif normalized_filename in copied_files_by_name:
+                        # 使用已存在的唯一文件名
+                        unique_filename = copied_files_by_name[normalized_filename]
+                    else:
+                        # 获取唯一的文件名
+                        unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                        # 复制资源文件
+                        dest_file = os.path.join(assets_dir, unique_filename)
                         shutil.copy2(src_file, dest_file)
+                        # 记录映射关系
+                        copied_files_by_hash[file_hash] = unique_filename
+                        copied_files_by_name[normalized_filename] = unique_filename
                         # 记录处理过的资源文件
                         processed_resources.append(unique_filename)
-                    # 记录映射关系
-                    copied_files[normalized_filename] = unique_filename
-                
-                # 构建新的路径
-                new_path = f"assets/{unique_filename}"
-                # 更新HTML中的路径
-                a_tag['href'] = new_path
+                    
+                    # 构建新的路径
+                    new_path = f"assets/{unique_filename}"
+                    # 更新HTML中的路径
+                    a_tag['href'] = new_path
     except Exception as e:
         print(f"处理链接标签时出错: {e}")
     
@@ -418,6 +487,31 @@ def process_resources(soup, files_dir, assets_dir):
                     img_tag['alt'] = normalized_alt
     except Exception as e:
         print(f"处理图片alt文本时出错: {e}")
+    
+    # 额外处理：遍历_files目录中的所有文件，确保没有遗漏
+    print(f"正在检查_files目录中的所有资源文件: {files_dir}")
+    for root, dirs, files in os.walk(files_dir):
+        for file in files:
+            file_path = os.path.join(root, file)
+            file_hash = calculate_file_hash(file_path)
+            
+            # 检查是否已处理
+            if file_hash not in copied_files_by_hash:
+                # 提取文件名
+                original_filename = os.path.basename(file_path)
+                # 规范化文件名
+                normalized_filename = normalize_filename(original_filename)
+                # 获取唯一的文件名
+                unique_filename = get_unique_filename(assets_dir, normalized_filename)
+                # 复制资源文件
+                dest_file = os.path.join(assets_dir, unique_filename)
+                shutil.copy2(file_path, dest_file)
+                # 记录映射关系
+                copied_files_by_hash[file_hash] = unique_filename
+                copied_files_by_name[normalized_filename] = unique_filename
+                # 记录处理过的资源文件
+                processed_resources.append(unique_filename)
+                print(f"额外复制资源文件: {original_filename} -> {unique_filename}")
     
     return processed_resources
 

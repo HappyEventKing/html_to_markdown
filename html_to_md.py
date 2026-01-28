@@ -7,29 +7,82 @@ HTML to Markdown批量转换工具
 2. 保持原有的目录结构
 3. 处理资源文件（图片、PDF等）
 4. 将资源文件复制到assets目录
+5. 生成转换文件对照表
 """
 
 import os
 import shutil
 import re
+import hashlib
 from bs4 import BeautifulSoup
 import html2text
 
 
-def convert_html_to_md(input_dir, output_dir):
+def calculate_file_hash(file_path):
+    """
+    计算文件的MD5哈希值
+    :param file_path: 文件路径
+    :return: 文件的MD5哈希值
+    """
+    try:
+        hasher = hashlib.md5()
+        with open(file_path, 'rb') as f:
+            for chunk in iter(lambda: f.read(4096), b''):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    except Exception as e:
+        print(f"计算文件哈希值错误: {file_path} - {e}")
+        return None
+
+
+def get_file_info(file_path):
+    """
+    获取文件的基本信息
+    :param file_path: 文件路径
+    :return: 包含文件名、大小、哈希值的字典
+    """
+    try:
+        filename = os.path.basename(file_path)
+        size = os.path.getsize(file_path)
+        file_hash = calculate_file_hash(file_path)
+        return {
+            'filename': filename,
+            'size': size,
+            'hash': file_hash
+        }
+    except Exception as e:
+        print(f"获取文件信息错误: {file_path} - {e}")
+        return None
+
+
+def convert_html_to_md(input_dir, output_dir, exclude_index=False):
     """
     批量转换HTML文件到Markdown
     :param input_dir: 输入目录
     :param output_dir: 输出目录
+    :param exclude_index: 是否剔除后缀为_index.html的文件
     """
     # 确保输出目录存在
     os.makedirs(output_dir, exist_ok=True)
+    
+    # 用于存储转换信息的列表
+    conversion_info = []
+    
+    # 用于存储已剔除文件的列表
+    excluded_files = []
     
     # 遍历输入目录中的所有文件和子目录
     for root, dirs, files in os.walk(input_dir):
         # 处理当前目录下的文件
         for file in files:
             if file.endswith('.html') or file.endswith('.htm'):
+                # 检查是否需要剔除_index.html文件
+                if exclude_index and file.endswith('_index.html'):
+                    input_file_path = os.path.join(root, file)
+                    excluded_files.append(input_file_path)
+                    print(f"已剔除: {input_file_path}")
+                    continue
+                
                 # 构建输入文件路径
                 input_file_path = os.path.join(root, file)
                 
@@ -49,9 +102,16 @@ def convert_html_to_md(input_dir, output_dir):
                 os.makedirs(assets_dir, exist_ok=True)
                 
                 # 转换HTML到Markdown并处理资源文件
-                convert_single_file(input_file_path, output_file_path, assets_dir)
+                file_info = convert_single_file(input_file_path, output_file_path, assets_dir)
                 
-                print(f"已转换: {input_file_path} -> {output_file_path}")
+                if file_info:
+                    conversion_info.append(file_info)
+                    print(f"已转换: {input_file_path} -> {output_file_path}")
+    
+    # 生成转换对照表
+    generate_conversion_report(conversion_info, output_dir, excluded_files)
+    
+    return conversion_info, excluded_files
 
 
 def convert_single_file(input_file, output_file, assets_dir):
@@ -60,14 +120,18 @@ def convert_single_file(input_file, output_file, assets_dir):
     :param input_file: 输入HTML文件路径
     :param output_file: 输出Markdown文件路径
     :param assets_dir: 资源文件保存目录
+    :return: 包含转换信息的字典
     """
+    # 收集原始资源文件信息
+    original_resources = []
+    
     # 读取HTML文件
     try:
         with open(input_file, 'r', encoding='utf-8') as f:
             html_content = f.read()
     except Exception as e:
         print(f"读取文件时出错: {input_file} - {e}")
-        return
+        return None
     
     # 解析HTML内容
     soup = BeautifulSoup(html_content, 'html.parser')
@@ -77,6 +141,15 @@ def convert_single_file(input_file, output_file, assets_dir):
     html_name_without_ext = os.path.splitext(html_filename)[0]
     files_dir_name = f"{html_name_without_ext}_files"
     files_dir_path = os.path.join(os.path.dirname(input_file), files_dir_name)
+    
+    # 收集原始资源文件信息
+    if os.path.exists(files_dir_path):
+        for root, dirs, files in os.walk(files_dir_path):
+            for file in files:
+                file_path = os.path.join(root, file)
+                file_info = get_file_info(file_path)
+                if file_info:
+                    original_resources.append(file_info)
     
     # 如果_files目录存在，处理其中的资源文件
     if os.path.exists(files_dir_path):
@@ -131,9 +204,34 @@ def convert_single_file(input_file, output_file, assets_dir):
     # 去除文件末尾的Null字符和多余的空白字符
     md_content = md_content.rstrip('\x00 \t\r\n')
     
+    # 修复资源文件路径中的转义符问题，特别是方括号
+    # 将 \[ 替换为 [，将 \] 替换为 ]
+    md_content = md_content.replace('\\[', '[').replace('\\]', ']')
+    
     # 保存Markdown文件
     with open(output_file, 'w', encoding='utf-8') as f:
-        f.write(md_content)
+        # 去除所有可能的0字符和其他二进制字符
+        import re
+        clean_md_content = re.sub(r'[^\x0A\x0D\x09\x20-\x7E\u4E00-\u9FFF]', '', md_content)
+        f.write(clean_md_content)
+    
+    # 收集转换后资源文件信息
+    converted_resources = []
+    if os.path.exists(assets_dir):
+        for root, dirs, files in os.walk(assets_dir):
+            for file in files:
+                file_path = os.path.join(root, file)
+                file_info = get_file_info(file_path)
+                if file_info:
+                    converted_resources.append(file_info)
+    
+    # 返回文件转换信息
+    return {
+        'input_file': input_file,
+        'output_file': output_file,
+        'original_resources': original_resources,
+        'converted_resources': converted_resources
+    }
 
 
 def normalize_filename(filename):
@@ -309,12 +407,229 @@ def process_resources(soup, files_dir, assets_dir):
         print(f"处理图片alt文本时出错: {e}")
 
 
+def generate_conversion_report(conversion_info, output_dir, excluded_files=None):
+    """
+    生成转换文件对照表报告
+    :param conversion_info: 包含转换信息的列表
+    :param output_dir: 输出目录
+    :param excluded_files: 已剔除的文件列表
+    """
+    if excluded_files is None:
+        excluded_files = []
+    report_file = os.path.join(output_dir, 'conversion_report.md')
+    
+    # 收集所有原始资源文件信息和转换后资源文件信息
+    all_original_resources = []
+    all_converted_resources = []
+    missing_resources_by_html = []  # 记录每个HTML文件缺失的资源
+    
+    # 生成报告内容
+    report_content = []
+    report_content.append('# HTML到Markdown转换报告\n\n')
+    report_content.append(f'转换时间: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}\n\n')
+    
+    # 生成已剔除文件列表
+    if excluded_files:
+        report_content.append('## 已剔除文件列表\n\n')
+        report_content.append('| 文件名 |\n')
+        report_content.append('|-------|\n')
+        for file_path in excluded_files:
+            report_content.append(f"| {file_path} |\n")
+        report_content.append('\n')
+    
+    # 生成转换文件对照表
+    report_content.append('## 转换文件对照表\n\n')
+    report_content.append('| 原始HTML文件 | 转换后MD文件 | 原始资源数 | 原始资源信息 | 转换后资源数 | 转换后资源信息 |\n')
+    report_content.append('|-------------|-------------|-----------|------------|------------|--------------|\n')
+    
+    total_original_files = 0
+    total_converted_files = 0
+    total_original_resources = 0
+    total_converted_resources = 0
+    
+    # 为每个HTML文件生成详细信息
+    for info in conversion_info:
+        if not info:
+            continue
+            
+        total_original_files += 1
+        total_converted_files += 1
+        
+        original_resources = info['original_resources']
+        original_resource_count = len(original_resources)
+        total_original_resources += original_resource_count
+        
+        # 收集该HTML文件对应的转换后资源文件
+        html_basename = os.path.basename(info['input_file'])
+        html_name_without_ext = os.path.splitext(html_basename)[0]
+        html_assets_dir = os.path.join(os.path.dirname(info['output_file']), 'assets')
+        
+        converted_resources = []
+        if os.path.exists(html_assets_dir):
+            for a_root, a_dirs, a_files in os.walk(html_assets_dir):
+                for file in a_files:
+                    file_path = os.path.join(a_root, file)
+                    file_info = get_file_info(file_path)
+                    if file_info:
+                        converted_resources.append(file_info)
+        
+        converted_resource_count = len(converted_resources)
+        total_converted_resources += converted_resource_count
+        
+        # 构建原始资源信息字符串
+        original_resources_info = ''
+        for res in original_resources:
+            original_resources_info += f"{res['filename']}({res['size']} bytes, {res['hash'][:8]})<br>"
+        if not original_resources_info:
+            original_resources_info = "无"
+        
+        # 构建转换后资源信息字符串
+        converted_resources_info = ''
+        for res in converted_resources:
+            converted_resources_info += f"{res['filename']}({res['size']} bytes, {res['hash'][:8]})<br>"
+        if not converted_resources_info:
+            converted_resources_info = "无"
+        
+        # 检查该HTML文件是否有缺失的资源
+        # 构建原始资源哈希集合
+        original_hashes = {res['hash'] for res in original_resources}
+        # 构建转换后资源哈希集合
+        converted_hashes = {res['hash'] for res in converted_resources}
+        # 找出缺失的哈希值
+        missing_hashes = original_hashes - converted_hashes
+        
+        if missing_hashes:
+            for h in missing_hashes:
+                # 找出对应的资源文件
+                for res in original_resources:
+                    if res['hash'] == h:
+                        missing_resources_by_html.append({
+                            'html_file': html_basename,
+                            'html_path': info['input_file'],
+                            'resource_name': res['filename'],
+                            'resource_size': res['size'],
+                            'resource_hash': res['hash']
+                        })
+                        break
+        
+        # 写入对照表行
+        report_content.append(f"| {info['input_file']} | {info['output_file']} | {original_resource_count} | {original_resources_info} | {converted_resource_count} | {converted_resources_info} |\n")
+    
+    # 生成统计结果
+    report_content.append('\n## 统计结果\n\n')
+    report_content.append(f'原始HTML文件总数: {total_original_files + len(excluded_files)}\n')
+    report_content.append(f'已剔除的_index.html文件数: {len(excluded_files)}\n')
+    report_content.append(f'成功转换的MD文件总数: {total_converted_files}\n')
+    report_content.append(f'原始资源文件总数: {total_original_resources}\n')
+    report_content.append(f'转换后资源文件总数: {total_converted_resources}\n')
+    
+    # 检查是否有资源文件丢失
+    if total_original_resources != total_converted_resources:
+        report_content.append(f'\n⚠️ 警告: 资源文件数量不匹配！可能有资源文件丢失或重复。\n')
+        report_content.append(f'   原始资源数: {total_original_resources}, 转换后资源数: {total_converted_resources}\n')
+    else:
+        report_content.append(f'\n✅ 资源文件数量匹配，所有资源文件都已成功转换。\n')
+    
+    # 生成缺失资源文件报告
+    if missing_resources_by_html:
+        report_content.append('\n## 缺失资源文件报告\n\n')
+        report_content.append('| HTML文件 | HTML文件路径 | 缺失资源文件名 | 资源文件大小 | 资源文件哈希 |\n')
+        report_content.append('|---------|------------|-------------|-----------|-----------|\n')
+        
+        for missing in missing_resources_by_html:
+            report_content.append(f"| {missing['html_file']} | {missing['html_path']} | {missing['resource_name']} | {missing['resource_size']} bytes | {missing['resource_hash']} |\n")
+        
+        report_content.append(f'\n共发现 {len(missing_resources_by_html)} 个缺失的资源文件。\n')
+    else:
+        report_content.append('\n✅ 未发现缺失的资源文件。\n')
+    
+    # 检查哈希值是否匹配
+    report_content.append('\n## 资源文件完整性检查\n\n')
+    
+    # 收集所有转换后资源文件
+    all_converted_resources = []
+    for root, dirs, files in os.walk(output_dir):
+        for dir_name in dirs:
+            if dir_name == 'assets':
+                assets_dir = os.path.join(root, dir_name)
+                for a_root, a_dirs, a_files in os.walk(assets_dir):
+                    for file in a_files:
+                        file_path = os.path.join(a_root, file)
+                        file_info = get_file_info(file_path)
+                        if file_info:
+                            all_converted_resources.append(file_info)
+    
+    # 构建原始资源哈希映射（包含所属HTML文件）
+    original_hash_map = {}
+    for info in conversion_info:
+        if not info:
+            continue
+            
+        for res in info['original_resources']:
+            if res['hash'] in original_hash_map:
+                original_hash_map[res['hash']].append({
+                    'filename': res['filename'],
+                    'html_file': os.path.basename(info['input_file']),
+                    'html_path': info['input_file']
+                })
+            else:
+                original_hash_map[res['hash']] = [{
+                    'filename': res['filename'],
+                    'html_file': os.path.basename(info['input_file']),
+                    'html_path': info['input_file']
+                }]
+    
+    # 构建转换后资源哈希映射
+    converted_hash_map = {}
+    for res in all_converted_resources:
+        if res['hash'] in converted_hash_map:
+            converted_hash_map[res['hash']].append(res['filename'])
+        else:
+            converted_hash_map[res['hash']] = [res['filename']]
+    
+    # 检查是否有哈希值不匹配的资源
+    missing_hashes = [h for h in original_hash_map if h not in converted_hash_map]
+    extra_hashes = [h for h in converted_hash_map if h not in original_hash_map]
+    
+    if missing_hashes:
+        report_content.append(f'⚠️ 警告: 以下原始资源文件未找到匹配的转换后文件（哈希值不匹配）:\n')
+        for h in missing_hashes:
+            for res_info in original_hash_map[h]:
+                report_content.append(f'   - 所属HTML: {res_info["html_file"]}, 文件名: {res_info["filename"]}, 哈希值: {h}\n')
+    
+    if extra_hashes:
+        report_content.append(f'⚠️ 警告: 以下转换后资源文件未找到匹配的原始文件（哈希值不匹配）:\n')
+        for h in extra_hashes:
+            report_content.append(f'   - 哈希值: {h}, 文件名: {", ".join(converted_hash_map[h])}\n')
+    
+    if not missing_hashes and not extra_hashes:
+        report_content.append(f'✅ 所有资源文件的哈希值匹配，文件内容完整。\n')
+    
+    # 合并报告内容并清理
+    full_report = ''.join(report_content)
+    
+    # 去除所有可能的0字符和其他二进制字符
+    # 保留可打印的ASCII字符和Unicode字符
+    import re
+    # 保留可打印字符（ASCII 32-126）和换行符、制表符等控制字符
+    # 去除所有ASCII码小于32的字符（除了换行符\n、回车符\r、制表符\t）
+    clean_report = re.sub(r'[^\x0A\x0D\x09\x20-\x7E\u4E00-\u9FFF]', '', full_report)
+    
+    # 写入清理后的报告
+    with open(report_file, 'w', encoding='utf-8') as f:
+        f.write(clean_report)
+    
+    print(f"转换报告已生成: {report_file}")
+
+
 if __name__ == "__main__":
     import argparse
+    import datetime
     
     parser = argparse.ArgumentParser(description='批量将HTML文件转换为Markdown文件')
     parser.add_argument('input_dir', help='输入目录路径')
     parser.add_argument('--output', '-o', default='out', help='输出目录路径，默认是out')
+    parser.add_argument('--exclude-index', action='store_true', help='剔除后缀为_index.html的文件')
     
     args = parser.parse_args()
     
@@ -323,8 +638,11 @@ if __name__ == "__main__":
     
     print(f"输入目录: {input_dir}")
     print(f"输出目录: {output_dir}")
+    if args.exclude_index:
+        print("将剔除后缀为_index.html的文件")
     print("开始转换...")
     
-    convert_html_to_md(input_dir, output_dir)
+    convert_html_to_md(input_dir, output_dir, args.exclude_index)
     
     print("转换完成！")
+    print("转换报告已生成在输出目录中。")

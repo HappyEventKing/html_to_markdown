@@ -161,23 +161,6 @@ def convert_single_file(input_file, output_file, assets_dir):
     if os.path.exists(files_dir_path):
         # 处理所有链接和图片，并记录处理过的资源文件
         processed_resources = process_resources(soup, files_dir_path, assets_dir)
-        # 确保_files目录中的所有资源文件都被处理
-        for root, dirs, files in os.walk(files_dir_path):
-            for file in files:
-                file_path = os.path.join(root, file)
-                # 检查文件是否已经被处理
-                if not any(os.path.basename(file_path) in res for res in processed_resources):
-                    # 提取文件名
-                    original_filename = os.path.basename(file_path)
-                    # 规范化文件名
-                    normalized_filename = normalize_filename(original_filename)
-                    # 获取唯一的文件名
-                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
-                    # 复制资源文件
-                    dest_file = os.path.join(assets_dir, unique_filename)
-                    shutil.copy2(file_path, dest_file)
-                    # 记录处理过的资源文件
-                    processed_resources.append(unique_filename)
     
     # 处理图片和链接的组合，将它们分开
     # 查找所有包含图片的链接
@@ -248,38 +231,6 @@ def convert_single_file(input_file, output_file, assets_dir):
                 if file_info:
                     converted_resources.append(file_info)
     
-    # 额外检查：如果原始资源数大于转换后资源数，尝试查找缺失的资源文件
-    if len(original_resources) > len(converted_resources):
-        print(f"警告: HTML文件 {input_file} 中原始资源数({len(original_resources)})大于转换后资源数({len(converted_resources)})，正在尝试查找缺失资源")
-        # 遍历原始资源，查找缺失的资源文件
-        for original_res in original_resources:
-            # 检查该资源是否已经在转换后资源中
-            found = False
-            for converted_res in converted_resources:
-                if original_res['hash'] == converted_res['hash']:
-                    found = True
-                    break
-            if not found:
-                # 尝试直接从_files目录复制缺失的资源
-                original_filename = original_res['filename']
-                source_path = os.path.join(files_dir_path, original_filename)
-                if os.path.exists(source_path):
-                    print(f"正在尝试复制缺失的资源文件: {original_filename}")
-                    # 规范化文件名
-                    normalized_filename = normalize_filename(original_filename)
-                    # 获取唯一的文件名
-                    unique_filename = get_unique_filename(assets_dir, normalized_filename)
-                    # 复制资源文件
-                    dest_file = os.path.join(assets_dir, unique_filename)
-                    shutil.copy2(source_path, dest_file)
-                    # 记录处理过的资源文件
-                    processed_resources.append(unique_filename)
-                    # 添加到转换后资源列表
-                    new_file_info = get_file_info(dest_file)
-                    if new_file_info:
-                        converted_resources.append(new_file_info)
-                        print(f"成功复制缺失资源: {original_filename} -> {unique_filename}")
-    
     # 返回文件转换信息
     return {
         'input_file': input_file,
@@ -311,7 +262,7 @@ def normalize_filename(filename):
             ':': 'e',  # 冒号
             ';': 'f',  # 分号
             '!': 'g',  # 感叹号
-            '"': 'h',  # 双引号
+            '\"': 'h',  # 双引号
             '#': 'i',  # 井号
             '$': 'j',  # 美元符号
             '%': 'k',  # 百分号
@@ -488,68 +439,84 @@ def process_resources(soup, files_dir, assets_dir):
     except Exception as e:
         print(f"处理图片alt文本时出错: {e}")
     
-    # 额外处理：遍历_files目录中的所有文件，确保没有遗漏
-    print(f"正在检查_files目录中的所有资源文件: {files_dir}")
-    for root, dirs, files in os.walk(files_dir):
-        for file in files:
-            file_path = os.path.join(root, file)
-            file_hash = calculate_file_hash(file_path)
-            
-            # 检查是否已处理
-            if file_hash not in copied_files_by_hash:
-                # 提取文件名
-                original_filename = os.path.basename(file_path)
-                # 规范化文件名
-                normalized_filename = normalize_filename(original_filename)
-                # 获取唯一的文件名
-                unique_filename = get_unique_filename(assets_dir, normalized_filename)
-                # 复制资源文件
-                dest_file = os.path.join(assets_dir, unique_filename)
-                shutil.copy2(file_path, dest_file)
-                # 记录映射关系
-                copied_files_by_hash[file_hash] = unique_filename
-                copied_files_by_name[normalized_filename] = unique_filename
-                # 记录处理过的资源文件
-                processed_resources.append(unique_filename)
-                print(f"额外复制资源文件: {original_filename} -> {unique_filename}")
-    
     return processed_resources
 
 
 def generate_conversion_report(conversion_info, output_dir, excluded_files=None):
     """
-    生成转换文件对照表报告
+    生成转换文件对照表报告（HTML格式）
     :param conversion_info: 包含转换信息的列表
     :param output_dir: 输出目录
     :param excluded_files: 已剔除的文件列表
     """
     if excluded_files is None:
         excluded_files = []
-    report_file = os.path.join(output_dir, 'conversion_report.md')
+    report_file = os.path.join(output_dir, 'conversion_report.html')
     
     # 收集所有原始资源文件信息和转换后资源文件信息
     all_original_resources = []
     all_converted_resources = []
     missing_resources_by_html = []  # 记录每个HTML文件缺失的资源
     
-    # 生成报告内容
+    # 生成报告内容（HTML格式）
     report_content = []
-    report_content.append('# HTML到Markdown转换报告\n\n')
-    report_content.append(f'转换时间: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}\n\n')
+    report_content.append('<html>\n')
+    report_content.append('<head>\n')
+    report_content.append('<meta charset="UTF-8">\n')
+    report_content.append('<title>HTML到Markdown转换报告</title>\n')
+    report_content.append('<style>\n')
+    report_content.append('body { font-family: Arial, sans-serif; margin: 20px; }\n')
+    report_content.append('h1 { color: #2c3e50; }\n')
+    report_content.append('h2 { color: #34495e; margin-top: 30px; }\n')
+    report_content.append('table { border-collapse: collapse; width: 100%; margin-top: 15px; }\n')
+    report_content.append('th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }\n')
+    report_content.append('th { background-color: #f2f2f2; font-weight: bold; }\n')
+    report_content.append('tr:nth-child(even) { background-color: #f9f9f9; }\n')
+    report_content.append('.warning { background-color: #fff3cd; color: #856404; }\n')
+    report_content.append('.success { background-color: #d4edda; color: #155724; }\n')
+    report_content.append('.danger { background-color: #f8d7da; color: #721c24; }\n')
+    report_content.append('.info { background-color: #d1ecf1; color: #0c5460; }\n')
+    report_content.append('.highlight { background-color: #fff3cd; }\n')
+    report_content.append('.resource-list { font-size: 12px; line-height: 1.4; }\n')
+    report_content.append('.resource-item { margin-bottom: 5px; }\n')
+    report_content.append('.missing { color: #dc3545; font-weight: bold; }\n')
+    report_content.append('.duplicate { color: #ffc107; }\n')
+    report_content.append('.file-path { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n')
+    report_content.append('.table-container { overflow-x: auto; }\n')
+    report_content.append('</style>\n')
+    report_content.append('</head>\n')
+    report_content.append('<body>\n')
+    
+    # 报告标题和时间
+    report_content.append(f'<h1>HTML到Markdown转换报告</h1>\n')
+    report_content.append(f'<p>转换时间: {datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>\n')
     
     # 生成已剔除文件列表
     if excluded_files:
-        report_content.append('## 已剔除文件列表\n\n')
-        report_content.append('| 文件名 |\n')
-        report_content.append('|-------|\n')
+        report_content.append('<h2>已剔除文件列表</h2>\n')
+        report_content.append('<div class="table-container">\n')
+        report_content.append('<table>\n')
+        report_content.append('<tr><th>文件名</th></tr>\n')
         for file_path in excluded_files:
-            report_content.append(f"| {file_path} |\n")
-        report_content.append('\n')
+            report_content.append(f'<tr><td>{file_path}</td></tr>\n')
+        report_content.append('</table>\n')
+        report_content.append('</div>\n')
     
     # 生成转换文件对照表
-    report_content.append('## 转换文件对照表\n\n')
-    report_content.append('| 原始HTML文件 | 转换后MD文件 | 原始资源数 | 原始资源信息 | 转换后资源数 | 转换后资源信息 |\n')
-    report_content.append('|-------------|-------------|-----------|------------|------------|--------------|\n')
+    report_content.append('<h2>转换文件对照表</h2>\n')
+    report_content.append('<div class="table-container">\n')
+    report_content.append('<table>\n')
+    report_content.append('<tr>\n')
+    report_content.append('<th>原始HTML文件</th>\n')
+    report_content.append('<th>转换后MD文件</th>\n')
+    report_content.append('<th>HTML标签识别的资源数</th>\n')
+    report_content.append('<th>_files目录实际资源数</th>\n')
+    report_content.append('<th>转换后资源数</th>\n')
+    report_content.append('<th>HTML标签识别的资源</th>\n')
+    report_content.append('<th>_files目录实际资源</th>\n')
+    report_content.append('<th>转换后资源</th>\n')
+    report_content.append('<th>状态</th>\n')
+    report_content.append('</tr>\n')
     
     total_original_files = 0
     total_converted_files = 0
@@ -622,25 +589,55 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
         # 输出处理进度信息
         print(f"正在生成报告: 处理 {total_original_files}/{len(conversion_info)} 个文件")
         
-        # 构建原始资源信息字符串
-        original_resources_info = ''
+        # 获取_files目录中的实际资源数
+        html_filename = os.path.basename(info['input_file'])
+        html_name_without_ext = os.path.splitext(html_filename)[0]
+        files_dir_name = f"{html_name_without_ext}_files"
+        files_dir_path = os.path.join(os.path.dirname(info['input_file']), files_dir_name)
+        
+        actual_original_resources = []
+        actual_original_resource_count = 0
+        if os.path.exists(files_dir_path):
+            for root, dirs, files in os.walk(files_dir_path):
+                for file in files:
+                    file_path = os.path.join(root, file)
+                    file_info = get_file_info(file_path)
+                    if file_info:
+                        actual_original_resources.append(file_info)
+            actual_original_resource_count = len(actual_original_resources)
+        
+        # 构建HTML标签识别的资源信息
+        original_resources_info = '<div class="resource-list">'
         for res in original_resources:
-            original_resources_info += f"{res['filename']}({res['size']} bytes, {res['hash'][:8]})<br>"
+            original_resources_info += f'<div class="resource-item">{res["filename"]}({res["size"]} bytes, {res["hash"][:8]})</div>'
         if not original_resources_info:
             original_resources_info = "无"
+        original_resources_info += '</div>'
+        
+        # 构建_files目录实际资源信息
+        actual_resources_info = '<div class="resource-list">'
+        for res in actual_original_resources:
+            actual_resources_info += f'<div class="resource-item">{res["filename"]}({res["size"]} bytes, {res["hash"][:8]})</div>'
+        if not actual_resources_info:
+            actual_resources_info = "无"
+        actual_resources_info += '</div>'
         
         # 构建转换后资源信息字符串
-        converted_resources_info = ''
+        converted_resources_info = '<div class="resource-list">'
         for res in converted_resources:
-            converted_resources_info += f"{res['filename']}({res['size']} bytes, {res['hash'][:8]})<br>"
+            converted_resources_info += f'<div class="resource-item">{res["filename"]}({res["size"]} bytes, {res["hash"][:8]})</div>'
         if not converted_resources_info:
             converted_resources_info = "无"
+        converted_resources_info += '</div>'
         
         # 检查该HTML文件是否有缺失的资源
-        # 构建原始资源哈希集合
+        # 构建原始资源哈希集合（HTML标签识别）
         original_hashes = {res['hash'] for res in original_resources}
+        # 构建实际资源哈希集合（_files目录）
+        actual_hashes = {res['hash'] for res in actual_original_resources}
         # 构建转换后资源哈希集合
         converted_hashes = {res['hash'] for res in converted_resources}
+        
         # 找出缺失的哈希值
         missing_hashes = original_hashes - converted_hashes
         
@@ -658,39 +655,86 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
                         })
                         break
         
-        # 写入对照表行
-        report_content.append(f"| {info['input_file']} | {info['output_file']} | {original_resource_count} | {original_resources_info} | {converted_resource_count} | {converted_resources_info} |\n")
+        # 确定行的状态和颜色
+        status_class = ""
+        status_text = ""
+        if len(missing_hashes) > 0:
+            status_class = "danger"
+            status_text = f"缺失 {len(missing_hashes)} 个资源"
+        elif original_resource_count != converted_resource_count:
+            status_class = "warning"
+            status_text = "资源数不匹配"
+        else:
+            status_class = "success"
+            status_text = "转换正常"
+        
+        # 写入对照表行（HTML格式）
+        report_content.append('<tr>\n')
+        report_content.append(f'<td class="file-path">{info["input_file"]}</td>\n')
+        report_content.append(f'<td class="file-path">{info["output_file"]}</td>\n')
+        report_content.append(f'<td>{original_resource_count}</td>\n')
+        report_content.append(f'<td>{actual_original_resource_count}</td>\n')
+        report_content.append(f'<td>{converted_resource_count}</td>\n')
+        report_content.append(f'<td>{original_resources_info}</td>\n')
+        report_content.append(f'<td>{actual_resources_info}</td>\n')
+        report_content.append(f'<td>{converted_resources_info}</td>\n')
+        report_content.append(f'<td class="{status_class}">{status_text}</td>\n')
+        report_content.append('</tr>\n')
     
-    # 生成统计结果
-    report_content.append('\n## 统计结果\n\n')
-    report_content.append(f'原始HTML文件总数: {total_original_files + len(excluded_files)}\n')
-    report_content.append(f'已剔除的_index.html文件数: {len(excluded_files)}\n')
-    report_content.append(f'成功转换的MD文件总数: {total_converted_files}\n')
-    report_content.append(f'原始资源文件总数: {total_original_resources}\n')
-    report_content.append(f'转换后资源文件总数: {total_converted_resources}\n')
+    # 关闭转换文件对照表
+    report_content.append('</table>\n')
+    report_content.append('</div>\n')
+    
+    # 生成统计结果（HTML格式）
+    report_content.append('<h2>统计结果</h2>\n')
+    report_content.append('<div class="table-container">\n')
+    report_content.append('<table>\n')
+    report_content.append(f'<tr><th>原始HTML文件总数</th><td>{total_original_files + len(excluded_files)}</td></tr>\n')
+    report_content.append(f'<tr><th>已剔除的_index.html文件数</th><td>{len(excluded_files)}</td></tr>\n')
+    report_content.append(f'<tr><th>成功转换的MD文件总数</th><td>{total_converted_files}</td></tr>\n')
+    report_content.append(f'<tr><th>原始资源文件总数</th><td>{total_original_resources}</td></tr>\n')
+    report_content.append(f'<tr><th>转换后资源文件总数</th><td>{total_converted_resources}</td></tr>\n')
     
     # 检查是否有资源文件丢失
     if total_original_resources != total_converted_resources:
-        report_content.append(f'\n⚠️ 警告: 资源文件数量不匹配！可能有资源文件丢失或重复。\n')
-        report_content.append(f'   原始资源数: {total_original_resources}, 转换后资源数: {total_converted_resources}\n')
+        report_content.append(f'<tr class="warning"><th>资源匹配状态</th><td>资源文件数量不匹配！可能有资源文件丢失或重复。</td></tr>\n')
+        report_content.append(f'<tr class="warning"><th>详细信息</th><td>原始资源数: {total_original_resources}, 转换后资源数: {total_converted_resources}</td></tr>\n')
     else:
-        report_content.append(f'\n✅ 资源文件数量匹配，所有资源文件都已成功转换。\n')
+        report_content.append(f'<tr class="success"><th>资源匹配状态</th><td>资源文件数量匹配，所有资源文件都已成功转换。</td></tr>\n')
+    report_content.append('</table>\n')
+    report_content.append('</div>\n')
     
-    # 生成缺失资源文件报告
+    # 生成缺失资源文件报告（HTML格式）
     if missing_resources_by_html:
-        report_content.append('\n## 缺失资源文件报告\n\n')
-        report_content.append('| HTML文件 | HTML文件路径 | 缺失资源文件名 | 资源文件大小 | 资源文件哈希 |\n')
-        report_content.append('|---------|------------|-------------|-----------|-----------|\n')
+        report_content.append('<h2>缺失资源文件报告</h2>\n')
+        report_content.append('<div class="table-container">\n')
+        report_content.append('<table>\n')
+        report_content.append('<tr>\n')
+        report_content.append('<th>HTML文件</th>\n')
+        report_content.append('<th>HTML文件路径</th>\n')
+        report_content.append('<th>缺失资源文件名</th>\n')
+        report_content.append('<th>资源文件大小</th>\n')
+        report_content.append('<th>资源文件哈希</th>\n')
+        report_content.append('</tr>\n')
         
         for missing in missing_resources_by_html:
-            report_content.append(f"| {missing['html_file']} | {missing['html_path']} | {missing['resource_name']} | {missing['resource_size']} bytes | {missing['resource_hash']} |\n")
+            report_content.append('<tr class="danger">\n')
+            report_content.append(f'<td>{missing["html_file"]}</td>\n')
+            report_content.append(f'<td class="file-path">{missing["html_path"]}</td>\n')
+            report_content.append(f'<td>{missing["resource_name"]}</td>\n')
+            report_content.append(f'<td>{missing["resource_size"]} bytes</td>\n')
+            report_content.append(f'<td>{missing["resource_hash"]}</td>\n')
+            report_content.append('</tr>\n')
         
-        report_content.append(f'\n共发现 {len(missing_resources_by_html)} 个缺失的资源文件。\n')
+        report_content.append('</table>\n')
+        report_content.append('</div>\n')
+        report_content.append(f'<p class="danger">共发现 {len(missing_resources_by_html)} 个缺失的资源文件。</p>\n')
     else:
-        report_content.append('\n✅ 未发现缺失的资源文件。\n')
+        report_content.append('<h2>缺失资源文件报告</h2>\n')
+        report_content.append('<p class="success">✅ 未发现缺失的资源文件。</p>\n')
     
-    # 检查哈希值是否匹配
-    report_content.append('\n## 资源文件完整性检查\n\n')
+    # 检查哈希值是否匹配（HTML格式）
+    report_content.append('<h2>资源文件完整性检查</h2>\n')
     
     # 收集所有转换后资源文件
     all_converted_resources = []
@@ -738,21 +782,29 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
     extra_hashes = [h for h in converted_hash_map if h not in original_hash_map]
     
     if missing_hashes:
-        report_content.append(f'⚠️ 警告: 以下原始资源文件未找到匹配的转换后文件（哈希值不匹配）:\n')
+        report_content.append('<div class="table-container">\n')
+        report_content.append('<table>\n')
+        report_content.append('<tr><th>缺失资源文件（哈希值不匹配）</th></tr>\n')
         for h in missing_hashes:
             for res_info in original_hash_map[h]:
-                report_content.append(f'   - 所属HTML: {res_info["html_file"]}, 文件名: {res_info["filename"]}, 哈希值: {h}\n')
+                report_content.append(f'<tr class="warning"><td>所属HTML: {res_info["html_file"]}, 文件名: {res_info["filename"]}, 哈希值: {h}</td></tr>\n')
+        report_content.append('</table>\n')
+        report_content.append('</div>\n')
     
     if extra_hashes:
-        report_content.append(f'⚠️ 警告: 以下转换后资源文件未找到匹配的原始文件（哈希值不匹配）:\n')
+        report_content.append('<div class="table-container">\n')
+        report_content.append('<table>\n')
+        report_content.append('<tr><th>多余资源文件（哈希值不匹配）</th></tr>\n')
         for h in extra_hashes:
-            report_content.append(f'   - 哈希值: {h}, 文件名: {", ".join(converted_hash_map[h])}\n')
+            report_content.append(f'<tr class="warning"><td>哈希值: {h}, 文件名: {"<br>".join(converted_hash_map[h])}</td></tr>\n')
+        report_content.append('</table>\n')
+        report_content.append('</div>\n')
     
     if not missing_hashes and not extra_hashes:
-        report_content.append(f'✅ 所有资源文件的哈希值匹配，文件内容完整。\n')
+        report_content.append('<p class="success">✅ 所有资源文件的哈希值匹配，文件内容完整。</p>\n')
     
-    # 添加Markdown中引用但实际文件不存在的资源检查
-    report_content.append('\n## Markdown资源引用检查\n\n')
+    # 添加Markdown中引用但实际文件不存在的资源检查（HTML格式）
+    report_content.append('<h2>Markdown资源引用检查</h2>\n')
     
     md_missing_resources = []
     
@@ -777,19 +829,32 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
                     })
     
     if md_missing_resources:
-        report_content.append(f'⚠️ 警告: 以下资源文件在Markdown中被引用但实际文件不存在:\n')
+        report_content.append('<div class="table-container">\n')
+        report_content.append('<table>\n')
+        report_content.append('<tr>\n')
+        report_content.append('<th>HTML文件</th>\n')
+        report_content.append('<th>MD文件</th>\n')
+        report_content.append('<th>缺失资源文件</th>\n')
+        report_content.append('</tr>\n')
         for missing in md_missing_resources:
-            report_content.append(f'   - HTML文件: {missing["html_file"]}, MD文件: {missing["md_file"]}, 资源文件: {missing["resource_name"]}\n')
+            report_content.append('<tr class="danger">\n')
+            report_content.append(f'<td>{missing["html_file"]}</td>\n')
+            report_content.append(f'<td class="file-path">{missing["md_file"]}</td>\n')
+            report_content.append(f'<td>{missing["resource_name"]}</td>\n')
+            report_content.append('</tr>\n')
+        report_content.append('</table>\n')
+        report_content.append('</div>\n')
     else:
-        report_content.append(f'✅ 所有Markdown文件中引用的资源文件都存在。\n')
+        report_content.append('<p class="success">✅ 所有Markdown文件中引用的资源文件都存在。</p>\n')
     
-    # 合并报告内容并清理
+    # 关闭HTML标签
+    report_content.append('</body>\n')
+    report_content.append('</html>\n')
+    
+    # 合并报告内容
     full_report = ''.join(report_content)
     
     # 去除所有可能的0字符和其他二进制字符
-    # 保留可打印的ASCII字符和Unicode字符
-    # 保留可打印字符（ASCII 32-126）和换行符、制表符等控制字符
-    # 去除所有ASCII码小于32的字符（除了换行符\n、回车符\r、制表符\t）
     clean_report = re.sub(r'[^\x0A\x0D\x09\x20-\x7E\u4E00-\u9FFF]', '', full_report)
     
     # 写入清理后的报告

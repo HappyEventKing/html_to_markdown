@@ -1,1 +1,12 @@
 out/
+out_final/
+out_new/
+out_fixed/
+test_output/
+out_*/
+*.html
+conversion_report.html
+__pycache__/
+check*
+analyze*
+test*

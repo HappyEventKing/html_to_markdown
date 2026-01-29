@@ -141,61 +141,93 @@ def convert_single_file(input_file, output_file, assets_dir):
     # 解析HTML内容
     soup = BeautifulSoup(html_content, 'html.parser')
     
+    # 先处理图片和链接的组合，将它们分开
+    # 这样可以确保在收集资源时，所有图片都能被正确识别
+    try:
+        # 使用列表复制避免修改时出现问题
+        for a_tag in list(soup.find_all('a'))[:]:  # 限制处理数量，避免性能问题
+            img_tags = a_tag.find_all('img')
+            if img_tags:
+                # 提取链接信息
+                link_href = a_tag.get('href', '')
+                
+                # 如果链接没有href属性，将所有图片从链接中移出
+                if not link_href:
+                    # 将链接标签替换为其所有子元素
+                    # 这样可以保留所有图片和其他内容
+                    for child in list(a_tag.children):
+                        a_tag.insert_before(child)
+                    # 移除空的链接标签
+                    a_tag.decompose()
+                else:
+                    # 如果链接有href属性，处理第一个图片
+                    img_tag = img_tags[0]
+                    img_src = img_tag.get('src', '')
+                    img_alt = img_tag.get('alt', '')
+                    
+                    # 创建新的内容
+                    new_content = soup.new_tag('div')
+                    
+                    # 添加图片
+                    new_img_tag = soup.new_tag('img')
+                    new_img_tag['src'] = img_src
+                    new_img_tag['alt'] = img_alt
+                    new_content.append(new_img_tag)
+                    
+                    # 添加换行
+                    new_content.append(soup.new_tag('br'))
+                    
+                    # 添加链接
+                    new_a_tag = soup.new_tag('a')
+                    new_a_tag['href'] = link_href
+                    new_a_tag.string = img_alt
+                    new_content.append(new_a_tag)
+                    
+                    # 用新的内容替换原来的链接标签
+                    a_tag.replace_with(new_content)
+    except Exception as e:
+        print(f"处理图片链接组合时出错: {e}")
+    
     # 找到对应的_files目录
     html_filename = os.path.basename(input_file)
     html_name_without_ext = os.path.splitext(html_filename)[0]
     files_dir_name = f"{html_name_without_ext}_files"
     files_dir_path = os.path.join(os.path.dirname(input_file), files_dir_name)
     
-    # 收集原始资源文件信息
+    # 收集HTML标签中实际引用的资源文件信息
     if os.path.exists(files_dir_path):
-        for root, dirs, files in os.walk(files_dir_path):
-            for file in files:
-                file_path = os.path.join(root, file)
-                file_info = get_file_info(file_path)
-                if file_info:
-                    original_resources.append(file_info)
+        # 收集所有HTML标签中引用的资源
+        referenced_in_html = set()
+        
+        # 收集图片标签引用的资源
+        for img_tag in soup.find_all('img'):
+            src = img_tag.get('src', '')
+            if files_dir_name in src:
+                original_filename = os.path.basename(src)
+                src_file = os.path.join(files_dir_path, original_filename)
+                if os.path.exists(src_file):
+                    referenced_in_html.add(src_file)
+        
+        # 收集链接标签引用的资源
+        for a_tag in soup.find_all('a'):
+            href = a_tag.get('href', '')
+            if files_dir_name in href:
+                original_filename = os.path.basename(href)
+                src_file = os.path.join(files_dir_path, original_filename)
+                if os.path.exists(src_file):
+                    referenced_in_html.add(src_file)
+        
+        # 为每个引用的资源文件收集信息
+        for file_path in referenced_in_html:
+            file_info = get_file_info(file_path)
+            if file_info:
+                original_resources.append(file_info)
     
     # 如果_files目录存在，处理其中的资源文件
     processed_resources = []
     if os.path.exists(files_dir_path):
         # 处理所有链接和图片，并记录处理过的资源文件
         processed_resources = process_resources(soup, files_dir_path, assets_dir)
-    
-    # 处理图片和链接的组合，将它们分开
-    # 查找所有包含图片的链接
-    try:
-        # 使用列表复制避免修改时出现问题
-        for a_tag in list(soup.find_all('a'))[:]:  # 限制处理数量，避免性能问题
-            img_tag = a_tag.find('img')
-            if img_tag:
-                # 提取图片和链接信息
-                img_src = img_tag.get('src', '')
-                img_alt = img_tag.get('alt', '')
-                link_href = a_tag.get('href', '')
-                
-                # 创建新的内容
-                new_content = soup.new_tag('div')
-                
-                # 添加图片
-                new_img_tag = soup.new_tag('img')
-                new_img_tag['src'] = img_src
-                new_img_tag['alt'] = img_alt
-                new_content.append(new_img_tag)
-                
-                # 添加换行
-                new_content.append(soup.new_tag('br'))
-                
-                # 添加链接
-                new_a_tag = soup.new_tag('a')
-                new_a_tag['href'] = link_href
-                new_a_tag.string = img_alt
-                new_content.append(new_a_tag)
-                
-                # 用新的内容替换原来的链接标签
-                a_tag.replace_with(new_content)
-    except Exception as e:
-        print(f"处理图片链接组合时出错: {e}")
     
     # 将处理后的HTML转换为Markdown
     html_content_processed = str(soup)
@@ -282,8 +314,21 @@ def normalize_filename(filename):
             '`': 'y',  # 反引号
             '~': 'z',  # 波浪号
             '@': 'A',  # 符号@
-            "'": 'B'   # 单引号
-            # 不替换逗号和点号，它们在文件名中是合法的
+            "'": 'B',  # 单引号
+            '、': 'C',  # 中文顿号
+            '，': 'D',  # 中文逗号
+            '。': 'E',  # 中文句号
+            '；': 'F',  # 中文分号
+            '：': 'G',  # 中文冒号
+            '？': 'H',  # 中文问号
+            '！': 'I',  # 中文感叹号
+            '（': 'J',  # 中文左圆括号
+            '）': 'K',  # 中文右圆括号
+            '【': 'L',  # 中文左方括号
+            '】': 'M',  # 中文右方括号
+            '《': 'N',  # 中文左书名号
+            '》': 'O'   # 中文右书名号
+            # 不替换英文逗号和点号，它们在文件名中是合法的
         }
         
         # 使用映射表替换特殊字符
@@ -371,7 +416,9 @@ def process_resources(soup, files_dir, assets_dir):
                         # 记录映射关系
                         copied_files_by_hash[file_hash] = unique_filename
                         copied_files_by_name[normalized_filename] = unique_filename
-                        # 记录处理过的资源文件
+                    
+                    # 记录处理过的资源文件（无论是否新复制）
+                    if unique_filename not in processed_resources:
                         processed_resources.append(unique_filename)
                     
                     # 构建新的路径
@@ -415,7 +462,9 @@ def process_resources(soup, files_dir, assets_dir):
                         # 记录映射关系
                         copied_files_by_hash[file_hash] = unique_filename
                         copied_files_by_name[normalized_filename] = unique_filename
-                        # 记录处理过的资源文件
+                    
+                    # 记录处理过的资源文件（无论是否新复制）
+                    if unique_filename not in processed_resources:
                         processed_resources.append(unique_filename)
                     
                     # 构建新的路径
@@ -575,13 +624,41 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
         
         # 收集实际引用的转换后资源文件信息
         converted_resources = []
-        if referenced_resources and os.path.exists(html_assets_dir):
-            for resource_name in referenced_resources:
-                resource_path = os.path.join(html_assets_dir, resource_name)
-                if os.path.exists(resource_path):
-                    file_info = get_file_info(resource_path)
-                    if file_info:
-                        converted_resources.append(file_info)
+        if os.path.exists(html_assets_dir):
+            # 收集assets目录中的所有文件及其哈希值
+            assets_files = {}
+            for file in os.listdir(html_assets_dir):
+                file_path = os.path.join(html_assets_dir, file)
+                if os.path.isfile(file_path):
+                    try:
+                        file_info = get_file_info(file_path)
+                        if file_info:
+                            # 使用哈希值作为键
+                            assets_files[file_info['hash']] = file_info
+                    except:
+                        pass
+            
+            # 如果有引用的资源，优先使用引用的资源
+            if referenced_resources:
+                # 使用字典去重，确保每个哈希值只记录一次
+                converted_resources_dict = {}
+                for resource_name in referenced_resources:
+                    resource_path = os.path.join(html_assets_dir, resource_name)
+                    if os.path.exists(resource_path):
+                        try:
+                            file_info = get_file_info(resource_path)
+                            if file_info and file_info['hash'] not in converted_resources_dict:
+                                converted_resources_dict[file_info['hash']] = file_info
+                        except:
+                            pass
+                # 将字典转换为列表
+                converted_resources = list(converted_resources_dict.values())
+            else:
+                # 如果没有引用的资源，使用info['converted_resources']（从processed_resources收集的资源）
+                # 这样可以确保converted_resources只包含当前HTML文件转换时产生的资源
+                for resource_info in info['converted_resources']:
+                    if resource_info['hash'] in assets_files:
+                        converted_resources.append(resource_info)
         
         converted_resource_count = len(converted_resources)
         total_converted_resources += converted_resource_count
@@ -633,8 +710,6 @@ def generate_conversion_report(conversion_info, output_dir, excluded_files=None)
         # 检查该HTML文件是否有缺失的资源
         # 构建原始资源哈希集合（HTML标签识别）
         original_hashes = {res['hash'] for res in original_resources}
-        # 构建实际资源哈希集合（_files目录）
-        actual_hashes = {res['hash'] for res in actual_original_resources}
         # 构建转换后资源哈希集合
         converted_hashes = {res['hash'] for res in converted_resources}
         

@@ -426,6 +426,14 @@ def process_resources(soup, files_dir, assets_dir):
                     new_path = f"assets/{unique_filename}"
                     # 更新HTML中的路径
                     img_tag['src'] = new_path
+        
+        # 处理图片alt属性中的方括号，避免Markdown转换错误
+        for img_tag in soup.find_all('img'):
+            alt_text = img_tag.get('alt', '')
+            if '[' in alt_text or ']' in alt_text:
+                # 对方括号进行转义处理
+                escaped_alt = alt_text.replace('[', '').replace(']', '')
+                img_tag['alt'] = escaped_alt
     except Exception as e:
         print(f"处理图片标签时出错: {e}")
     

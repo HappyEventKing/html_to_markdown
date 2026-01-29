@@ -3,7 +3,7 @@ out_final/
 out_new/
 out_fixed/
 test_output/
-out_*/
+out*/
 *.html
 conversion_report.html
 __pycache__/
